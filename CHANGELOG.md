@@ -8,6 +8,24 @@
 - 每次发版递增版本号（如 2.0 → 2.1 → 2.2），并打 `v{版本号}` 的 git tag
 - 提交后右上角版本号自动显示新版本
 
+## [3.3.0] - 2026-12-24
+
+### 新增
+- **「跟踪 → 日线指标报告」新增「底部红柱双回踩」与「30分钟监控」只读子页签**：
+  - 只读消费共享目录 `survivor_report_v1/indicators/double_pullback/`（可用
+    `ASTOCK_DAILY_INDICATOR_DIR` / `ASTOCK_DP_INTRADAY_DIR` 覆盖），不重复计算、不推送；
+  - 日线指标报告展示全市场扫描数、五日预警密度、首次 RQ 主组/对照组、新增 B 预警、
+    持续观察、失效/过期及逐股诊断搜索；30 分钟监控展示盘前区间/量上限与盘前+8 个
+    时点的 A/D/B/C/待核/E 意见、等级变化、行业广度与风险/缺项说明；
+  - 新增只读 API：`/api/v1/daily-indicators`、`/api/v1/daily-indicators/dates|report|stock|markdown`
+    与 `/api/v1/daily-indicators/intraday`、`/intraday/dates|slots|report|stock|markdown`；
+  - 严格校验报告修订标记/日期/状态/计数与配对关系，旧版或损坏文件不展示；Markdown 按合格 JSON
+    渲染，与主仓导出一致。
+
+### 测试
+- `test_daily_indicator_reports.py`（8 例）与 `test_intraday_monitor_reports.py`（3 例）通过；
+  前端沿用现有工作台样式，无新增依赖。
+
 ## [3.2.0] - 2026-09-23
 
 ### 新增

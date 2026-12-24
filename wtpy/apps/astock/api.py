@@ -30,6 +30,7 @@ from .api_routes import (
     backtests,
     bagua,
     bagua_workbench,
+    daily_indicators,
     experiments,
     forecast,
     research,
@@ -59,6 +60,7 @@ _ALL_ROUTERS = (
     system.router,
     tracking.router,
     track_backfill.router,
+    daily_indicators.router,
 )
 
 # Shared cross-thread lock for eod_sync_state.json writes: the EOD watcher

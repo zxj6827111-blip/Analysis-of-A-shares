@@ -2873,6 +2873,58 @@ body.wbt-scroll-locked {
 
 
 
+<style id="wb-daily-indicator-style">
+  .wbt-subtabs { display: flex; gap: 8px; margin: 0 0 14px 0; align-items: center; }
+  .wbt-subtab { height: 34px; padding: 0 16px; border-radius: 8px; border: 1px solid #1a3554;
+                background: #0b1a2d; color: #9db3ca; font-size: 13px; font-weight: 600; cursor: pointer; }
+  .wbt-subtab:hover { border-color: #2f86ff; color: #e8f1fb; }
+  .wbt-subtab.active { background: #1f6feb; color: #fff; border-color: #1f6feb; }
+  .wbt-dp-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 12px 0; }
+  .wbt-dp-toolbar label { font-size: 12.5px; color: #9db3ca; display: inline-flex; align-items: center; gap: 8px; }
+  .wbt-dp-select, .wbt-dp-input { height: 34px; padding: 0 10px; border-radius: 7px; border: 1px solid #1a3554;
+                background: #081424; color: #f3f7fc; font-size: 13px; box-sizing: border-box; }
+  .wbt-dp-btn { height: 34px; padding: 0 13px; border-radius: 7px; border: 1px solid #1a3554;
+                background: #10233b; color: #dbe8f6; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+  .wbt-dp-btn:hover { border-color: #2f86ff; }
+  .wbt-dp-btn.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+  .wbt-dp-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 10px 0 12px; }
+  .wbt-dp-kpi { border: 1px solid #1a3554; border-radius: 10px; padding: 12px 14px; background: #0b1a2d; }
+  .wbt-dp-kpi .k { display: block; font-size: 11.5px; color: #8ea7c1; margin-bottom: 5px; }
+  .wbt-dp-kpi .v { display: block; font-size: 22px; font-weight: 750; color: #f3f7fc; font-variant-numeric: tabular-nums; }
+  .wbt-dp-kpi .d { display: block; font-size: 11px; color: #6f8aa5; margin-top: 4px; }
+  .wbt-dp-kpi.main .v { color: #ff7b7b; }
+  .wbt-dp-kpi.warn .v { color: #f5b63e; }
+  .wbt-dp-kpi.obs .v { color: #5aa9ff; }
+  .wbt-dp-density { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; padding: 10px 14px;
+                border: 1px solid #1a3554; border-radius: 9px; background: #0b1a2d; font-size: 12.5px; color: #9db3ca; }
+  .wbt-dp-density b { color: #f3f7fc; font-variant-numeric: tabular-nums; }
+  .wbt-dp-section { border: 1px solid #1a3554; border-radius: 10px; background: #0b1a2d; padding: 12px 14px; margin-top: 12px; }
+  .wbt-dp-section h3 { margin: 0 0 8px; font-size: 15px; color: #f3f7fc; display: flex; align-items: center; gap: 8px; }
+  .wbt-dp-badge { display: inline-flex; align-items: center; height: 21px; padding: 0 8px; border-radius: 999px;
+                font-size: 11px; font-weight: 700; border: 1px solid #27466b; color: #9db3ca; background: #0f2138; }
+  .wbt-dp-badge.main { color: #ff9b9b; border-color: #7f3a3a; background: #2a1414; }
+  .wbt-dp-badge.control { color: #f5c76a; border-color: #7a6024; background: #2a2412; }
+  .wbt-dp-badge.obs { color: #7bb8ff; border-color: #264e80; background: #10243c; }
+  .wbt-dp-badge.bad { color: #a9bdd3; border-color: #35506c; background: #14263b; }
+  .wbt-dp-list { display: flex; flex-direction: column; gap: 7px; }
+  .wbt-dp-item { border: 1px solid #162f4b; border-radius: 8px; background: #081424; overflow: hidden; }
+  .wbt-dp-item > summary { list-style: none; cursor: pointer; display: grid;
+                grid-template-columns: minmax(150px, 1.3fr) repeat(4, minmax(100px, .8fr)) auto;
+                gap: 6px 12px; align-items: center; padding: 9px 11px; font-size: 12px; color: #9db3ca; }
+  .wbt-dp-item > summary::-webkit-details-marker { display: none; }
+  .wbt-dp-item > summary:hover { background: #0e2036; }
+  .wbt-dp-item .code { font-size: 11.5px; color: #5aa9ff; font-weight: 700; }
+  .wbt-dp-item .name { font-size: 13px; color: #f3f7fc; font-weight: 650; }
+  .wbt-dp-item b { color: #e8f1fb; font-weight: 650; display: block; font-variant-numeric: tabular-nums; }
+  .wbt-dp-body { border-top: 1px solid #162f4b; padding: 9px 12px 11px; font-size: 12px; color: #9db3ca; line-height: 1.65; }
+  .wbt-dp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 5px 16px; }
+  .wbt-dp-basis { margin-top: 7px; padding: 7px 9px; border-radius: 7px; border: 1px dashed #27466b; color: #dbe8f6; background: #0b1a2d; }
+  .wbt-dp-empty { padding: 10px; border: 1px dashed #27466b; border-radius: 8px; color: #6f8aa5; font-size: 12px; }
+  .wbt-dp-fail { display: inline-flex; padding: 2px 7px; margin: 3px 4px 0 0; border-radius: 5px; font-size: 11px;
+                color: #ff9b9b; border: 1px solid #7f3a3a; background: #2a1414; }
+  @media (max-width: 1000px) { .wbt-dp-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .wbt-dp-item > summary { grid-template-columns: 1fr 1fr; } }
+</style>
 <!-- 跟踪（一级栏目，2026-09-15 从卦象工作台页签提升）：
      周五信号名单的次周真实表现，三级钻取 指标(L0) → 信号周(L1) → 周明细(L2)。
      样式复用工作台的 .wb-root 作用域（CSS 由 #wbRoot 改为类选择器，两个
@@ -2886,6 +2938,12 @@ body.wbt-scroll-locked {
   </div>
   <div id="wbTrackRoot" class="wb-root" aria-label="跟踪">
     <section class="wb-body" id="wb-track-panel" aria-label="跟踪">
+      <div class="wbt-subtabs" id="wbtSubTabs" role="tablist" aria-label="跟踪子栏目">
+        <button type="button" class="wbt-subtab active" id="wbtSubTabTrack" data-wbt-sub="track" role="tab" aria-selected="true">指标跟踪</button>
+        <button type="button" class="wbt-subtab" id="wbtSubTabDaily" data-wbt-sub="daily" role="tab" aria-selected="false">日线指标报告</button>
+        <button type="button" class="wbt-subtab" id="wbtSubTabIntraday" data-wbt-sub="intraday" role="tab" aria-selected="false">30分钟监控</button>
+        <span style="font-size:11.5px;color:#6f8aa5;margin-left:6px">新指标：底部红柱双回踩（共享目录只读，不重复计算/推送）</span>
+      </div>
       <!-- L0 指标总览 -->
       <div id="wbTrackL0">
         <!-- 页面顶级头部：标题 + 描述 + 右侧说明/更新时间/刷新 -->
@@ -3032,6 +3090,110 @@ body.wbt-scroll-locked {
         </div>
       </div>
     </section>
+
+  <div id="wbDailyIndicatorRoot" class="wb-body" hidden aria-label="日线指标报告">
+    <div class="wbt-header-bar">
+      <div class="wbt-header-left">
+        <h1 class="wbt-title">日线指标报告 · 底部红柱双回踩</h1>
+        <span class="wbt-desc">全市场日终日报：B 预警、观察、首次 RQ、主组/对照组。数据与生存者日报同源（只读共享目录）。</span>
+      </div>
+      <div class="wbt-header-right">
+        <span class="wbt-header-update">数据更新: <span id="wbDpGenerated">—</span></span>
+        <button type="button" class="wbt-dp-btn" id="wbDpRefresh">刷新</button>
+      </div>
+    </div>
+    <div class="wbt-dp-toolbar">
+      <label for="wbDpDate">报告日期
+        <select class="wbt-dp-select" id="wbDpDate" aria-label="选择日线指标报告日期"></select>
+      </label>
+      <button type="button" class="wbt-dp-btn primary" id="wbDpLatest">回到最新</button>
+      <a class="wbt-dp-btn" id="wbDpMdLink" href="/api/v1/daily-indicators/markdown" target="_blank" rel="noopener">查看 Markdown</a>
+      <span id="wbDpStatus" style="font-size:12px;color:#8ea7c1"></span>
+    </div>
+    <div class="wbt-dp-kpis">
+      <div class="wbt-dp-kpi"><span class="k">全市场股票</span><span class="v" id="wbDpUniverse">—</span><span class="d">判定日在市 A 股（含 ST/停牌，密度分母）</span></div>
+      <div class="wbt-dp-kpi warn"><span class="k">今日新增预警</span><span class="v" id="wbDpWarnings">—</span><span class="d">B 预警（19 日去重 + 前高剔除后）</span></div>
+      <div class="wbt-dp-kpi obs"><span class="k">观察中</span><span class="v" id="wbDpObserving">—</span><span class="d">含今日新增未触发</span></div>
+      <div class="wbt-dp-kpi main"><span class="k">首次 RQ</span><span class="v" id="wbDpRq">—</span><span class="d" id="wbDpRqDetail">主组 / 对照组</span></div>
+    </div>
+    <div class="wbt-dp-density">
+      <span>五日新增预警 <b id="wbDpDCount">—</b></span>
+      <span>预警密度 <b id="wbDpDensity">—</b></span>
+      <span>分母 <b id="wbDpDenom">—</b></span>
+      <span>阈值 1%（≥<b id="wbDpThreshold">—</b> 只）</span>
+      <span id="wbDpWindow" style="font-size:11.5px;color:#6f8aa5"></span>
+    </div>
+    <div class="wbt-dp-section"><h3>首次 RQ · 主组 <span class="wbt-dp-badge main" id="wbDpCntMain">0</span></h3><div class="wbt-dp-list" id="wbDpListMain"></div></div>
+    <div class="wbt-dp-section"><h3>首次 RQ · 对照组 <span class="wbt-dp-badge control" id="wbDpCntControl">0</span></h3><div class="wbt-dp-list" id="wbDpListControl"></div></div>
+    <div class="wbt-dp-section"><h3>今日新增 B 预警 <span class="wbt-dp-badge obs" id="wbDpCntWarn">0</span></h3><div class="wbt-dp-list" id="wbDpListWarn"></div></div>
+    <div class="wbt-dp-section"><h3>持续观察名单 <span class="wbt-dp-badge obs" id="wbDpCntObs">0</span></h3><div class="wbt-dp-list" id="wbDpListObs"></div></div>
+    <div class="wbt-dp-section"><h3>今日失效 / 过期 / 前高剔除 <span class="wbt-dp-badge bad" id="wbDpCntClosed">0</span></h3><div class="wbt-dp-list" id="wbDpListClosed"></div></div>
+    <div class="wbt-dp-section">
+      <h3>搜索股票代码或名称，查看命中或未命中原因</h3>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+        <input class="wbt-dp-input" id="wbDpSearchInput" type="search" placeholder="如 000001 / 平安银行 / 600519.SH" autocomplete="off" style="min-width:240px">
+        <button type="button" class="wbt-dp-btn primary" id="wbDpSearchBtn">查询诊断</button>
+      </div>
+      <div id="wbDpSearchOut" style="margin-top:9px"></div>
+    </div>
+    <div class="wbt-dp-section">
+      <h3>规则口径与免责声明</h3>
+      <div id="wbDpNotes" style="font-size:12px;color:#9db3ca;line-height:1.7"></div>
+    </div>
+  </div>
+
+  <div id="wbIntradayRoot" class="wb-body" hidden aria-label="30分钟监控">
+    <div class="wbt-header-bar">
+      <div class="wbt-header-left">
+        <h1 class="wbt-title">30分钟监控 · 底部红柱双回踩</h1>
+        <span class="wbt-desc">盘前价格区间/量上限 + 盘中 8 个时点 A/D/B/C/待核/E 观察意见（只读共享目录，仅观察不成交）。</span>
+      </div>
+      <div class="wbt-header-right">
+        <span class="wbt-header-update">生成时间: <span id="wbIaGenerated">—</span></span>
+        <button type="button" class="wbt-dp-btn" id="wbIaRefresh">刷新</button>
+      </div>
+    </div>
+    <div class="wbt-dp-toolbar">
+      <label for="wbIaDate">交易日
+        <select class="wbt-dp-select" id="wbIaDate" aria-label="选择监控交易日"></select>
+      </label>
+      <label for="wbIaSlot">时点
+        <select class="wbt-dp-select" id="wbIaSlot" aria-label="选择盘前或盘中时点"></select>
+      </label>
+      <button type="button" class="wbt-dp-btn primary" id="wbIaLatest">回到最新</button>
+      <a class="wbt-dp-btn" id="wbIaMdLink" href="/api/v1/daily-indicators/intraday/markdown" target="_blank" rel="noopener">查看 Markdown</a>
+      <span id="wbIaStatus" style="font-size:12px;color:#8ea7c1"></span>
+    </div>
+    <div class="wbt-dp-kpis">
+      <div class="wbt-dp-kpi"><span class="k">监控对象</span><span class="v" id="wbIaTotal">—</span><span class="d">昨日有效未触发的日线 B 预警</span></div>
+      <div class="wbt-dp-kpi obs"><span class="k">可继续监控</span><span class="v" id="wbIaMonitorable">—</span><span class="d">盘前价格区间可行且量上限为正</span></div>
+      <div class="wbt-dp-kpi main"><span class="k">A 重点跟踪</span><span class="v" id="wbIaA">—</span><span class="d">收盘在区间 + 转强三项 + 预计量不超限</span></div>
+      <div class="wbt-dp-kpi warn"><span class="k">D 风险预警</span><span class="v" id="wbIaD">—</span><span class="d">跌破 L2 / 放量下跌 / 暂算日线红柱消失</span></div>
+    </div>
+    <div class="wbt-dp-density">
+      <span>B 等待确认 <b id="wbIaB">—</b></span>
+      <span>C 继续观察 <b id="wbIaC">—</b></span>
+      <span>待核 <b id="wbIaPending">—</b></span>
+      <span>E 当日排除 <b id="wbIaE">—</b></span>
+      <span>等级变化 <b id="wbIaChanges">—</b></span>
+    </div>
+    <div class="wbt-dp-section"><h3>盘前区间与量上限 / 活跃监控明细</h3><div id="wbIaListPre" style="overflow-x:auto"></div></div>
+    <div class="wbt-dp-section"><h3>盘中概况</h3><div id="wbIaListSnap" style="font-size:12px;color:#9db3ca"></div>
+      <details style="margin-top:8px"><summary style="cursor:pointer;color:#8ea7c1;font-size:12px">查看全部明细（含排除/待核）</summary><div id="wbIaListAll" style="overflow-x:auto;margin-top:8px"></div></details>
+    </div>
+    <div class="wbt-dp-section">
+      <h3>搜索股票代码或名称，查看监控意见</h3>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+        <input class="wbt-dp-input" id="wbIaSearchInput" type="search" placeholder="如 000001 / 平安银行 / 603089.SH" autocomplete="off" style="min-width:240px">
+        <button type="button" class="wbt-dp-btn primary" id="wbIaSearchBtn">查询</button>
+      </div>
+      <div id="wbIaSearchOut" style="margin-top:9px"></div>
+    </div>
+    <div class="wbt-dp-section">
+      <h3>规则口径与免责声明</h3>
+      <div id="wbIaNotes" style="font-size:12px;color:#9db3ca;line-height:1.7"></div>
+    </div>
+  </div>
 
   </div>
 
@@ -16993,11 +17155,12 @@ async function boot() {
     if (level !== "l2" && wbt.baguaRunning) wbtAbortBagua();
     wbt.level = level;
     const l0 = $("wbTrackL0"), l1 = $("wbTrackL1"), l2 = $("wbTrackL2");
-    if (l0) l0.hidden = level !== "l0";
-    if (l1) l1.hidden = level !== "l1";
-    if (l2) l2.hidden = level !== "l2";
+    const dailyActive = !!window.__wbDailyActive;
+    if (l0) l0.hidden = dailyActive || level !== "l0";
+    if (l1) l1.hidden = dailyActive || level !== "l1";
+    if (l2) l2.hidden = dailyActive || level !== "l2";
     const headRow = $("wbTrackPageTitleRow");
-    if (headRow) headRow.hidden = level !== "l0";
+    if (headRow) headRow.hidden = dailyActive || level !== "l0";
   }
   function wbtEnterTrack() {
     // 已加载过则保留当前层级，不重复拉取（切栏目回来仍是原来位置）
@@ -19492,5 +19655,7 @@ async function boot() {
   else boot();
 })();
 </script>
+<script src="/static/daily_indicator.js?v=1.0.2"></script>
+<script src="/static/wb_intraday_monitor.js?v=1.0.0"></script>
 </body>
 </html>
