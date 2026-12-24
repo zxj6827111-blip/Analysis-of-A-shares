@@ -49,6 +49,12 @@ __pycache__/
 .env
 .env.*
 !.env.example
+
+# 服务器登入凭证（SSH 私钥、token），仅本机使用，绝不入库
+/凭证/
+
+# 安全扫描插件的本机会话状态（hook 日志、基线快照），可再生
+.mimosa/
 *.xls
 *.xlsx
 *.tmp
