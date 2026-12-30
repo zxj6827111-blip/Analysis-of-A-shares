@@ -110,41 +110,115 @@ def _agg_period(per: str) -> str:
     return "MONTH" if per == _EXPORT_MONTH2_KEY else per
 
 
-def _month_attributions(asof: int) -> List[Dict[str, Any]]:
-    """周报目标周（锚点 = 查询日 + 3 天所在 ISO 周）按自然月切分，返回各段月卦归属。
+def _trading_open_dates_for_week(cfg: Any, asof: int) -> Optional[List[int]]:
+    """目标周（asof+3 天所在 ISO 周）可用的真实交易日历开市日序列。
 
-    周报是前瞻的：周五晚~周日导出时目标周 = 下一交易周，周一~周四导出时
-    目标周 = 当周（+3 天恰好落在目标周内，无需交易日历）。目标周内交易日
-    D 的月卦 = D 所在自然月的上一自然月整月月K所起之卦，即 D 当天最近已
-    收官的月线（跨月交界如 8/31 当天 8 月未结束用 2026-07 月卦，9/1 起
-    8 月K闭合改用 2026-08 月卦）。切段与适用段只看交易日（周一~周五），
-    周末不计——月界落在周末时目标周只有一组月卦。锚点周与查询周相同
-    （周一~周四导出）且非跨月周时，cast_asof 与旧口径 _prev_month_end(asof)
-    完全一致。每段::
+    来源优先级：
+      1) ``storage_root/trade_cal_forward.json``：Tushare ``trade_cal`` 前瞻
+         缓存（EOD 调度每周刷新，覆盖未来约一年）——周五晚/周末导出看下周
+         时只有它能知道下周哪几天休市（如元旦）；
+      2) ``cfg.calendar_path``：历史交易日历（历史周导出/回看时用）。
 
-        {"cast_asof": 上一自然月月末 YYYYMMDD,
-         "cast_label": "YYYY-MM"（起卦月）,
-         "applies_label": "8/31" 或 "9/1-9/4"（目标周内交易日区间，周一~周五）}
-
-    按起卦月升序排列。长假跨月周可能出现无交易日的段，由 meta note 说明
-    口径。周末导出时目标周次月的月K尚未收官，该组为按最新可得日线计算的
-    临时卦象（meta note 注明）。
+    只返回**单个来源**且完整覆盖目标周的序列（不跨来源合并，避免两份缓存
+    之间有空洞时把「缺失」误当「休市」）；都不可用/不覆盖返回 None，调用
+    方退化到周一~周五近似（绝不静默停摆）。
     """
     y, m, d = asof // 10000, (asof // 100) % 100, asof % 100
     day = _ymd_date(y, m, d) + _ymd_delta(days=3)
     monday = day - _ymd_delta(days=day.isoweekday() - 1)
-    # 只按交易日（周一~周五）切段与标注适用段，周末不计
-    week_last = monday + _ymd_delta(days=4)
+    monday_key = int(monday.strftime("%Y%m%d"))
+    friday_key = int((monday + _ymd_delta(days=4)).strftime("%Y%m%d"))
+
+    candidates: List[List[int]] = []
+    try:
+        storage_root = getattr(cfg, "storage_root", None)
+        if storage_root:
+            from .eod_schedule import load_forward_open_dates
+
+            od = load_forward_open_dates(Path(storage_root))
+            if od:
+                candidates.append([int(x) for x in od])
+    except Exception as e:  # noqa: BLE001 — 日历不可读按未覆盖处理
+        logger.debug("前瞻交易日历读取失败: %s", e)
+    try:
+        cal_path = getattr(cfg, "calendar_path", None)
+        if cal_path:
+            p = Path(cal_path)
+            if p.exists():
+                from ..data.calendar import TradeCalendar
+
+                cal = TradeCalendar.load(p)
+                if cal.dates:
+                    candidates.append([int(x) for x in cal.dates])
+    except Exception as e:  # noqa: BLE001
+        logger.debug("历史交易日历读取失败: %s", e)
+    for od in candidates:
+        if od and od[0] <= monday_key and od[-1] >= friday_key:
+            return od
+    return None
+
+
+def _month_attributions(
+    asof: int, open_dates: Optional[Sequence[int]] = None
+) -> List[Dict[str, Any]]:
+    """周报目标周（锚点 = 查询日 + 3 天所在 ISO 周）按自然月切分，返回各段月卦归属。
+
+    周报是前瞻的：周五晚~周日导出时目标周 = 下一交易周，周一~周四导出时
+    目标周 = 当周（+3 天恰好落在目标周内）。目标周内交易日 D 的月卦 =
+    D 所在自然月的上一自然月整月月K所起之卦，即 D 当天最近已收官的月线
+    （跨月交界如 8/31 当天 8 月未结束用 2026-07 月卦，9/1 起 8 月K闭合
+    改用 2026-08 月卦）。切段与适用段只看交易日：传入 ``open_dates``
+    （真实交易日历开市日，见 ``_trading_open_dates_for_week``）且覆盖目标周
+    时只取历法开市日，节假日休市不算交易日（如 2027-01-01 元旦休市，
+    2026-12-25 导出的目标周 12/28~1/1 只有 12/28~12/31，单组 2026-11）；
+    未传或日历不覆盖目标周时退化为旧的周一~周五近似（周末不计）。月界
+    落在周末/节假日时目标周只有一组月卦。锚点周与查询周相同（周一~周四
+    导出）且非跨月周时，cast_asof 与旧口径 _prev_month_end(asof) 完全一致。
+    每段::
+
+        {"cast_asof": 上一自然月月末 YYYYMMDD,
+         "cast_label": "YYYY-MM"（起卦月）,
+         "applies_label": "8/31" 或 "9/1-9/4"（目标周内交易日区间）}
+
+    按起卦月升序排列。周末导出时目标周次月的月K尚未收官，该组为按最新
+    可得日线计算的临时卦象（meta note 注明）。
+    """
+    y, m, d = asof // 10000, (asof // 100) % 100, asof % 100
+    day = _ymd_date(y, m, d) + _ymd_delta(days=3)
+    monday = day - _ymd_delta(days=day.isoweekday() - 1)
+    week_last = monday + _ymd_delta(days=4)  # 周一~周五（自然周的交易日候选）
+    week_first_key = int(monday.strftime("%Y%m%d"))
+    week_last_key = int(week_last.strftime("%Y%m%d"))
+    days: Optional[List[Any]] = None
+    if open_dates is not None:
+        try:
+            od = sorted({int(x) for x in open_dates})
+        except (TypeError, ValueError):
+            od = []
+        # 覆盖判据：日历首日不晚于周一、末日不早于周五（候选交易日全在
+        # 周一~周五，A 股周末不交易）。不覆盖 → 退化旧口径。
+        if od and od[0] <= week_first_key and od[-1] >= week_last_key:
+            days = [
+                _ymd_date(x // 10000, (x // 100) % 100, x % 100)
+                for x in od
+                if week_first_key <= x <= week_last_key
+            ]
+            if not days:
+                days = None  # 整周休市：退回旧口径保证仍有归属，不返回空列表
+    if days is None:
+        days = [monday + _ymd_delta(days=i) for i in range(5)]
     attrs: List[Dict[str, Any]] = []
-    seg_start = monday
-    while seg_start <= week_last:
-        if seg_start.month == 12:
-            month_end = _ymd_date(seg_start.year, 12, 31)
-        else:
-            month_end = (
-                _ymd_date(seg_start.year, seg_start.month + 1, 1) - _ymd_delta(days=1)
-            )
-        seg_end = min(week_last, month_end)
+    i = 0
+    while i < len(days):
+        seg_start = days[i]
+        j = i
+        while (
+            j + 1 < len(days)
+            and days[j + 1].year == seg_start.year
+            and days[j + 1].month == seg_start.month
+        ):
+            j += 1
+        seg_end = days[j]
         cast_asof = _prev_month_end(
             seg_start.year * 10000 + seg_start.month * 100 + 1
         )
@@ -159,7 +233,7 @@ def _month_attributions(asof: int) -> List[Dict[str, Any]]:
                 "applies_label": applies,
             }
         )
-        seg_start = seg_end + _ymd_delta(days=1)
+        i = j + 1
     return attrs
 
 
@@ -3155,10 +3229,21 @@ def get_bagua_calculator(cfg: AStockConfig) -> Optional[BaguaCalculator]:
     return calc
 
 
-def bagua_period_asof_map(asof: int) -> Dict[str, int]:
-    """周/月卦各自的起卦锚点（月卦 = 目标周所在自然月的上一自然月月末）。"""
+def bagua_period_asof_map(
+    asof: int,
+    cfg: Optional[Any] = None,
+    *,
+    open_dates: Optional[Sequence[int]] = None,
+) -> Dict[str, int]:
+    """周/月卦各自的起卦锚点（月卦 = 目标周所在自然月的上一自然月月末）。
+
+    传 ``cfg``（或显式 ``open_dates``）时按真实交易日历切段，节假日休市
+    不计（见 ``_month_attributions``）；都不传时退化为周一~周五近似。
+    """
     a = int(asof)
-    attrs = _month_attributions(a)
+    if open_dates is None and cfg is not None:
+        open_dates = _trading_open_dates_for_week(cfg, a)
+    attrs = _month_attributions(a, open_dates=open_dates)
     return {"WEEK": a, "MONTH": int(attrs[0]["cast_asof"]) if attrs else a}
 
 
@@ -3338,7 +3423,9 @@ def bagua_week_month_info(
     指数/ETF 走各自的价格面解析（锚点钉定），不参与本缓存。
     """
     a = int(asof)
-    amap = asof_map if asof_map is not None else bagua_period_asof_map(a)
+    amap = (
+        asof_map if asof_map is not None else bagua_period_asof_map(a, cfg=cfg)
+    )
     calc = calc if calc is not None else get_bagua_calculator(cfg)
 
     std = ""
@@ -3963,13 +4050,15 @@ def export_bagua_multi_period_xlsx(
     都看差=▼双差（绿），方向对立=分歧，一方中性或语气不明=留空；
     周月各自独立判定，同一只股票两列结论常不同。同样仅供解读。
     月卦按周报目标周（锚点=查询日+3天所在 ISO 周：周五晚~周日导出为下一
-    交易周，周一~周四为当周）的交易日（周一~周五，周末不计）归属上一已完成
-    月份：目标周内交易日 D 的月卦 = D 所在自然月的上一自然月整月月K所起之卦
-    （D 当天最近已收官的月线）。非跨月周整周一组，等价于旧口径「查询月份的
-    上一个月」；跨月周（如 2026-08-31 所在周）输出两组月卦列（8/31 用
-    2026-07 月卦、9/1-9/4 用 2026-08 月卦），列头以「,适用日期段」标注各自
-    生效的交易日区间；周末导出时次月月K尚未收官，该组为按最新可得日线计算
-    的临时卦象（meta note 注明）。周卦取查询日期所在周。Always computes WEEK +
+    交易周，周一~周四为当周）的真实交易日（优先用前瞻交易日历开市日，节假日
+    休市不计，如 2027-01-01 元旦不算交易日；日历缺失/不覆盖时退化为周一~周五）
+    归属上一已完成月份：目标周内交易日 D 的月卦 = D 所在自然月的上一自然月整月
+    月K所起之卦（D 当天最近已收官的月线）。非跨月周整周一组，等价于旧口径
+    「查询月份的上一个月」；跨月周（如 2026-08-31 所在周）输出两组月卦列
+    （8/31 用 2026-07 月卦、9/1-9/4 用 2026-08 月卦），列头以「,适用日期段」
+    标注各自生效的交易日区间；周末导出时次月月K尚未收官，该组为按最新可得
+    日线计算的临时卦象（meta note 注明）。周卦取查询日期所在周。
+    Always computes WEEK +
     MONTH (DAY is ignored for this layout). 日柱 is joined from Desktop
     ``股票+卦象/日柱(1).xlsx`` when available. 导出卦象组合已去除卦符字符
     （U+4DC0–U+4DFF）。
@@ -4001,8 +4090,11 @@ def export_bagua_multi_period_xlsx(
             seen_p.add(n)
 
     asof = _parse_ymd(date)
-    # 月卦按查询日所在周的自然日归属上一已完成月份（非跨月周 1 组、跨月周 2 组）
-    month_attrs = _month_attributions(asof)
+    # 月卦按查询日所在周的自然日归属上一已完成月份（非跨月周 1 组、跨月周 2 组）；
+    # 切段交易日优先用真实交易日历（排除节假日休市），日历不可用时退化周一~周五。
+    month_attrs = _month_attributions(
+        asof, open_dates=_trading_open_dates_for_week(cfg, asof)
+    )
     month_groups = month_attrs  # 请求口径（meta 既有字段；信号 sheet 用 review_asof）
     month_asof = month_attrs[0]["cast_asof"]  # 主组（兼容 meta 既有字段）
     adj = normalize_adjust_mode(adjust)
@@ -4470,7 +4562,9 @@ def export_bagua_multi_period_xlsx(
         key = int(sheet_asof)
         spec = _sheet_specs.get(key)
         if spec is None:
-            attrs = _month_attributions(key)
+            attrs = _month_attributions(
+                key, open_dates=_trading_open_dates_for_week(cfg, key)
+            )
             qps = ["WEEK", "MONTH"]
             amap: Dict[str, int] = {"WEEK": key, "MONTH": attrs[0]["cast_asof"]}
             # 跨月周的第二组月卦始终列出：周末（周五晚~周日）导出时其次月

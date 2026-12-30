@@ -1140,7 +1140,7 @@ def test_export_month_defaults_to_prev_month(monkeypatch, tmp_path):
 
 
 def test_month_attributions():
-    """月卦归属锚定周报目标周（+3天）：按交易日（周一~周五）切段，周末不计。"""
+    """月卦归属锚定周报目标周（+3天）：未传日历时退化为周一~周五切段，周末不计。"""
     # 2026-08-31 为周一，锚点+3=周四 → 目标周交易日 8/31 + 9/1~9/4 跨 8/9 月（用户场景）
     assert _dt.date(2026, 8, 31).isoweekday() == 1
     attrs = bq._month_attributions(20260831)
@@ -1188,6 +1188,56 @@ def test_month_attributions():
     # 伪周期键映射：MONTH2 与 MONTH 同为自然月聚合
     assert bq._agg_period("MONTH2") == "MONTH"
     assert bq._agg_period("MONTH") == "MONTH"
+
+
+def test_month_attributions_uses_calendar_excludes_holidays():
+    """有真实交易日历（open_dates）时按开市日切段，节假日休市不算交易日。
+
+    用户场景：2026-12-25（周五，当周最后交易日）导出，目标周 12/28~1/1；
+    2027-01-01 元旦休市，真实交易日只有 12/28~12/31（全在 12 月）→
+    单组 2026-11，不应出现「2026-12,适用1/1」这一组。
+    """
+    open_2026 = [
+        d for d in _weekday_ymds("2026-12-01", "2027-01-15") if d != 20270101
+    ]
+    attrs = bq._month_attributions(20261225, open_dates=open_2026)
+    assert [(a["cast_label"], a["applies_label"]) for a in attrs] == [
+        ("2026-11", "12/28-12/31"),
+    ]
+    assert [a["cast_asof"] for a in attrs] == [20261130]
+
+    # 跨年周 2024-12-30~2025-01-03：2025-01-01 元旦休市 → 适用段 1/2-1/3
+    open_2025 = [
+        d for d in _weekday_ymds("2024-12-01", "2025-01-15") if d != 20250101
+    ]
+    attrs2 = bq._month_attributions(20241230, open_dates=open_2025)
+    assert [(a["cast_label"], a["applies_label"]) for a in attrs2] == [
+        ("2024-11", "12/30-12/31"),
+        ("2024-12", "1/2-1/3"),
+    ]
+
+    # 日历不覆盖目标周（如缓存已过期只到本周末）：退化旧口径，不崩不静默停摆
+    partial = [d for d in open_2026 if d <= 20261225]
+    assert [
+        (a["cast_label"], a["applies_label"])
+        for a in bq._month_attributions(20261225, open_dates=partial)
+    ] == [("2026-11", "12/28-12/31"), ("2026-12", "1/1")]
+
+
+def test_trading_open_dates_for_week_reads_forward_calendar(tmp_path):
+    """目标周交易日历优先读 storage_root/trade_cal_forward.json。"""
+    from wtpy.apps.astock.service.eod_schedule import save_forward_open_dates
+
+    open_dates = [
+        d for d in _weekday_ymds("2026-12-01", "2027-01-15") if d != 20270101
+    ]
+    save_forward_open_dates(tmp_path, open_dates)
+    cfg = SimpleNamespace(storage_root=tmp_path)
+    assert bq._trading_open_dates_for_week(cfg, 20261225) == open_dates
+
+    # 缓存缺失 → None（调用方退化周一~周五）
+    cfg_missing = SimpleNamespace(storage_root=tmp_path / "no_cache")
+    assert bq._trading_open_dates_for_week(cfg_missing, 20261225) is None
 
 
 def test_export_cross_month_week_two_month_groups(monkeypatch, tmp_path):
@@ -1363,6 +1413,91 @@ def test_export_cross_month_week_includes_provisional_second_month(monkeypatch, 
     assert meta_rows["month_asof_list"] == "20260731,20260831"
     assert "omitted_month_asof" not in meta_rows
     assert "临时卦象" in meta_rows["note"]
+
+
+def test_export_new_year_week_uses_calendar_no_phantom_jan_month_group(
+    monkeypatch, tmp_path
+):
+    """2026-12-25（周五）导出跨年周：元旦 1/1 休市，只输出 2026-11 单组月卦。
+
+    修复前：切段只看周一~周五，把 2027-01-01（周五）当交易日，多出
+    「月卦月线-组合(2026-12,适用1/1)」一组（还是按 12 月未收官月K 算的
+    临时卦）。修复后：导出读前瞻交易日历（本测试写入 tmp storage_root），
+    目标周 12/28~1/1 真实交易日只有 12/28~12/31（全在 12 月）→ 17 列单组。
+    """
+    if not JSON_PATH.exists():
+        pytest.skip("bagua_384.json missing")
+    from wtpy.apps.astock.service.eod_schedule import save_forward_open_dates
+
+    open_dates = [
+        d for d in _weekday_ymds("2026-11-02", "2027-01-15") if d != 20270101
+    ]
+    save_forward_open_dates(tmp_path, open_dates)
+
+    # 2026-11 整月 + 2026-12 到 12/25（当周最后交易日）；12/28~12/31 尚未交易
+    bars = [
+        DayBar(d, 6.27, 7.33, 5.90, 5.90, 1.0, 1.0)
+        for d in _weekday_ymds("2026-11-02", "2026-11-30")
+    ]
+    bars += [
+        DayBar(d, 10.0, 11.0, 9.0, 9.4, 1.0, 1.0)
+        for d in _weekday_ymds("2026-12-01", "2026-12-25")
+    ]
+    monkeypatch.setattr(
+        bq, "_load_dataset_bars", lambda *_a, **_k: (bars, dict(_DS_META_MOCK))
+    )
+    monkeypatch.setattr(
+        bq,
+        "BaguaPlaneSession",
+        lambda *_a, **_k: (_ for _ in ()).throw(FileNotFoundError("no md")),
+    )
+    monkeypatch.setattr(bq, "load_rizhu_map", lambda _p=None: {"600000": "甲子"})
+    cfg = SimpleNamespace(
+        bagua_json=JSON_PATH,
+        storage_root=tmp_path,
+        tdx_root=tmp_path,
+        market_data_root=tmp_path / "md",
+        forecast_root=tmp_path,
+        forecast_weekly_dir=tmp_path,
+        universe_path=tmp_path / "universe.json",
+        adj_root=tmp_path,
+    )
+
+    ref = bq.query_bagua(
+        cfg,
+        code="600000",
+        date="2026-11-30",
+        period="MONTH",
+        adjust="tushare_qfq",
+    )
+    expected = bq._bagua_combo(ref)
+
+    path = bq.export_bagua_multi_period_xlsx(
+        cfg,
+        date="2026-12-25",
+        periods=["WEEK", "MONTH"],
+        adjust="tushare_qfq",
+        codes=["600000"],
+        all_stocks=False,
+    )
+    assert path.exists()
+    import openpyxl
+
+    wb = openpyxl.load_workbook(path)
+    ws = wb["stock-all"]
+    headers = [c.value for c in ws[1]]
+    assert len(headers) == 17, headers
+    assert headers[8] == "周卦周线-组合(2026-W52)"
+    assert headers[12] == "月卦月线-组合(2026-11)"
+    assert headers[16] == "数据状态"
+    assert not any("2026-12" in str(h) for h in headers if h)
+    assert ws.cell(2, 13).value == expected
+
+    meta_rows = {r[0]: r[1] for r in wb["meta"].iter_rows(min_row=2, values_only=True)}
+    assert meta_rows["query_date"] == 20261225
+    assert meta_rows["month_asof"] == 20261130
+    assert meta_rows["month_asof_list"] == "20261130"
+    assert meta_rows["month_applies"] == "2026-11:适用12/28-12/31"
 
 
 def test_assemble_stock_result_month2_pseudo_period(tmp_path):

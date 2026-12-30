@@ -46,6 +46,8 @@ FUNCS = (
 HARNESS = r"""
 // ---- 最小桩件：DOM/渲染不是本测试对象 ----
 const WBT_BAGUA_CHUNK = __CHUNK__;
+// 浏览器全局桩件：v3.3.0 起 wbtShowLevel 读取 window.__wbDailyActive
+const window = { __wbDailyActive: false };
 const calls = { detail: [], bagua: [] };
 let baguaMode = "normal"; // normal | slow
 const wbt = {
