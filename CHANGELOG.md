@@ -26,6 +26,8 @@
 ### 测试
 - `test_bagua_query.py` 新增 4 项（元旦节假日切段、跨年适用段、前瞻日历读取、
   2026-12-25 导出 17 列单组集成测试），62 项通过。
+- 同步补齐 `test_track_bagua_callchain.py` Node 桩件的 `window` 全局（v3.3.0
+  引入 `window.__wbDailyActive` 后该测试 5 项报错），恢复 CI 全绿。
 
 ## [3.3.0] - 2026-12-24
 
