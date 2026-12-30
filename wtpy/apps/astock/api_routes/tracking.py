@@ -618,7 +618,7 @@ def _enrich_rows_with_bagua(cfg, entry_asof: int, rows: List[dict]) -> None:
         )
 
         asof = int(entry_asof)
-        asof_map = bagua_period_asof_map(asof)
+        asof_map = bagua_period_asof_map(asof, cfg=cfg)
         calc = get_bagua_calculator(cfg)
         per_code: dict = {}
         for r in rows:
@@ -1253,7 +1253,7 @@ def api_track_week_bagua(
 
     t0 = perf_counter()
     asof = int(entry_asof)
-    asof_map = bagua_period_asof_map(asof)
+    asof_map = bagua_period_asof_map(asof, cfg=ctx.cfg)
     calc = get_bagua_calculator(ctx.cfg)
     before = bagua_info_cache_stats()
     items = []
