@@ -110,25 +110,68 @@ def _agg_period(per: str) -> str:
     return "MONTH" if per == _EXPORT_MONTH2_KEY else per
 
 
-def _trading_open_dates_for_week(cfg: Any, asof: int) -> Optional[List[int]]:
-    """目标周（asof+3 天所在 ISO 周）可用的真实交易日历开市日序列。
+def _parse_open_dates(open_dates: Optional[Sequence[int]]) -> List[int]:
+    """规范化交易日历开市日序列（升序去重 int）；空/非法返回 []。"""
+    if open_dates is None:
+        return []
+    try:
+        return sorted({int(x) for x in open_dates})
+    except (TypeError, ValueError):
+        return []
 
-    来源优先级：
-      1) ``storage_root/trade_cal_forward.json``：Tushare ``trade_cal`` 前瞻
-         缓存（EOD 调度每周刷新，覆盖未来约一年）——周五晚/周末导出看下周
-         时只有它能知道下周哪几天休市（如元旦）；
-      2) ``cfg.calendar_path``：历史交易日历（历史周导出/回看时用）。
 
-    只返回**单个来源**且完整覆盖目标周的序列（不跨来源合并，避免两份缓存
-    之间有空洞时把「缺失」误当「休市」）；都不可用/不覆盖返回 None，调用
-    方退化到周一~周五近似（绝不静默停摆）。
+def _next_open_after(open_dates: Optional[Sequence[int]], asof: int) -> Optional[int]:
+    """严格晚于查询日的第一个开市日 YYYYMMDD；日历不可判定返回 None。
+
+    覆盖判据：日历首个开市日不晚于查询日——否则可能把只覆盖未来日期的
+    缓存（如历史导出时传入前瞻日历）误当成「查询日之后首个开市日」。
     """
+    od = _parse_open_dates(open_dates)
+    asof_key = int(asof)
+    if not od or od[0] > asof_key:
+        return None
+    for x in od:
+        if x > asof_key:
+            return x
+    return None
+
+
+def _target_week_monday(
+    asof: int, open_dates: Optional[Sequence[int]] = None
+) -> _ymd_date:
+    """周报目标周的周一。
+
+    有可用交易日历时：目标周 = 查询日之后第一个交易日所在 ISO 周（周报是
+    为接下来要交易的日子做准备——周五晚/周日导出看下一交易周，节前最后
+    一个交易日导出同样落到下一交易周：如 2026-12-31 周四为当周最后交易日
+    （周五 1/1 元旦休市），下一交易日 2027-01-04 属 2027-W01，月卦应进入
+    刚收官的 2026-12 月K）。无日历/不可判定时退化为旧的「查询日 + 3 天所在
+    ISO 周」（周五晚~周日看下周，周一~周四看当周）。
+    """
+    nxt = _next_open_after(open_dates, asof)
+    if nxt is not None:
+        nd = _ymd_date(nxt // 10000, (nxt // 100) % 100, nxt % 100)
+        return nd - _ymd_delta(days=nd.isoweekday() - 1)
     y, m, d = asof // 10000, (asof // 100) % 100, asof % 100
     day = _ymd_date(y, m, d) + _ymd_delta(days=3)
-    monday = day - _ymd_delta(days=day.isoweekday() - 1)
-    monday_key = int(monday.strftime("%Y%m%d"))
-    friday_key = int((monday + _ymd_delta(days=4)).strftime("%Y%m%d"))
+    return day - _ymd_delta(days=day.isoweekday() - 1)
 
+
+def _trading_open_dates_for_week(cfg: Any, asof: int) -> Optional[List[int]]:
+    """目标周可用的真实交易日历开市日序列（供 _month_attributions 切段）。
+
+    目标周 = 查询日之后第一个交易日所在 ISO 周（见 ``_target_week_monday``）。
+    来源优先级：
+      1) ``storage_root/trade_cal_forward.json``：Tushare ``trade_cal`` 前瞻
+         缓存（EOD 调度每周刷新，覆盖未来约一年）——周五晚/周末/节前最后
+         交易日导出看下一交易周时只有它能知道哪几天休市（如元旦）；
+      2) ``cfg.calendar_path``：历史交易日历（历史周导出/回看时用）。
+
+    只返回**单个来源**且完整覆盖目标周（周一~周五）的序列（不跨来源合并，
+    避免两份缓存之间有空洞时把「缺失」误当「休市」）；都不可用/不覆盖返回
+    None，调用方退化到周一~周五近似（绝不静默停摆）。
+    """
+    asof_key = int(asof)
     candidates: List[List[int]] = []
     try:
         storage_root = getattr(cfg, "storage_root", None)
@@ -153,7 +196,13 @@ def _trading_open_dates_for_week(cfg: Any, asof: int) -> Optional[List[int]]:
     except Exception as e:  # noqa: BLE001
         logger.debug("历史交易日历读取失败: %s", e)
     for od in candidates:
-        if od and od[0] <= monday_key and od[-1] >= friday_key:
+        nxt = _next_open_after(od, asof_key)
+        if nxt is None:
+            continue
+        nd = _ymd_date(nxt // 10000, (nxt // 100) % 100, nxt % 100)
+        monday = nd - _ymd_delta(days=nd.isoweekday() - 1)
+        friday_key = int((monday + _ymd_delta(days=4)).strftime("%Y%m%d"))
+        if od[-1] >= friday_key:
             return od
     return None
 
@@ -161,19 +210,20 @@ def _trading_open_dates_for_week(cfg: Any, asof: int) -> Optional[List[int]]:
 def _month_attributions(
     asof: int, open_dates: Optional[Sequence[int]] = None
 ) -> List[Dict[str, Any]]:
-    """周报目标周（锚点 = 查询日 + 3 天所在 ISO 周）按自然月切分，返回各段月卦归属。
+    """周报目标周按自然月切分，返回各段月卦归属。
 
-    周报是前瞻的：周五晚~周日导出时目标周 = 下一交易周，周一~周四导出时
-    目标周 = 当周（+3 天恰好落在目标周内）。目标周内交易日 D 的月卦 =
-    D 所在自然月的上一自然月整月月K所起之卦，即 D 当天最近已收官的月线
-    （跨月交界如 8/31 当天 8 月未结束用 2026-07 月卦，9/1 起 8 月K闭合
-    改用 2026-08 月卦）。切段与适用段只看交易日：传入 ``open_dates``
-    （真实交易日历开市日，见 ``_trading_open_dates_for_week``）且覆盖目标周
-    时只取历法开市日，节假日休市不算交易日（如 2027-01-01 元旦休市，
-    2026-12-25 导出的目标周 12/28~1/1 只有 12/28~12/31，单组 2026-11）；
-    未传或日历不覆盖目标周时退化为旧的周一~周五近似（周末不计）。月界
-    落在周末/节假日时目标周只有一组月卦。锚点周与查询周相同（周一~周四
-    导出）且非跨月周时，cast_asof 与旧口径 _prev_month_end(asof) 完全一致。
+    目标周锚定：传入 ``open_dates``（真实交易日历开市日，见
+    ``_trading_open_dates_for_week``）且可判定时 = 查询日之后第一个交易日所在
+    ISO 周；未传/不可判定时退化为旧的「查询日 + 3 天所在 ISO 周」（周五晚~
+    周日看下一交易周，周一~周四看当周）。目标周内交易日 D 的月卦 = D 所在
+    自然月的上一自然月整月月K所起之卦，即 D 当天最近已收官的月线（跨月交界
+    如 8/31 当天 8 月未结束用 2026-07 月卦，9/1 起 8 月K闭合改用 2026-08
+    月卦）。切段与适用段只看交易日：日历覆盖目标周时只取历法开市日，节假日
+    休市不算交易日（如 2027-01-01 元旦休市，2026-12-25 导出的目标周
+    12/28~1/1 只有 12/28~12/31，单组 2026-11）；未传或日历不覆盖目标周时
+    退化为旧的周一~周五近似（周末不计）。节前最后交易日导出同样看下一交易周
+    （如 2026-12-31 周四导出目标周 2027-01-04~01-08，归属 2026-12 月K，不再
+    停留在已结束的本周 2026-11）。月界落在周末/节假日时目标周只有一组月卦。
     每段::
 
         {"cast_asof": 上一自然月月末 YYYYMMDD,
@@ -183,28 +233,22 @@ def _month_attributions(
     按起卦月升序排列。周末导出时目标周次月的月K尚未收官，该组为按最新
     可得日线计算的临时卦象（meta note 注明）。
     """
-    y, m, d = asof // 10000, (asof // 100) % 100, asof % 100
-    day = _ymd_date(y, m, d) + _ymd_delta(days=3)
-    monday = day - _ymd_delta(days=day.isoweekday() - 1)
+    monday = _target_week_monday(asof, open_dates)
     week_last = monday + _ymd_delta(days=4)  # 周一~周五（自然周的交易日候选）
     week_first_key = int(monday.strftime("%Y%m%d"))
     week_last_key = int(week_last.strftime("%Y%m%d"))
     days: Optional[List[Any]] = None
-    if open_dates is not None:
-        try:
-            od = sorted({int(x) for x in open_dates})
-        except (TypeError, ValueError):
-            od = []
-        # 覆盖判据：日历首日不晚于周一、末日不早于周五（候选交易日全在
-        # 周一~周五，A 股周末不交易）。不覆盖 → 退化旧口径。
-        if od and od[0] <= week_first_key and od[-1] >= week_last_key:
-            days = [
-                _ymd_date(x // 10000, (x // 100) % 100, x % 100)
-                for x in od
-                if week_first_key <= x <= week_last_key
-            ]
-            if not days:
-                days = None  # 整周休市：退回旧口径保证仍有归属，不返回空列表
+    od = _parse_open_dates(open_dates)
+    # 覆盖判据：日历首日不晚于周一、末日不早于周五（候选交易日全在
+    # 周一~周五，A 股周末不交易）。不覆盖 → 退化旧口径。
+    if od and od[0] <= week_first_key and od[-1] >= week_last_key:
+        days = [
+            _ymd_date(x // 10000, (x // 100) % 100, x % 100)
+            for x in od
+            if week_first_key <= x <= week_last_key
+        ]
+        if not days:
+            days = None  # 整周休市：退回旧口径保证仍有归属，不返回空列表
     if days is None:
         days = [monday + _ymd_delta(days=i) for i in range(5)]
     attrs: List[Dict[str, Any]] = []
@@ -4049,15 +4093,16 @@ def export_bagua_multi_period_xlsx(
     「倾向」列为卦象操作信号与高岛断语的共识：两者都看好=▲双好（红），
     都看差=▼双差（绿），方向对立=分歧，一方中性或语气不明=留空；
     周月各自独立判定，同一只股票两列结论常不同。同样仅供解读。
-    月卦按周报目标周（锚点=查询日+3天所在 ISO 周：周五晚~周日导出为下一
-    交易周，周一~周四为当周）的真实交易日（优先用前瞻交易日历开市日，节假日
-    休市不计，如 2027-01-01 元旦不算交易日；日历缺失/不覆盖时退化为周一~周五）
+    月卦按周报目标周（有交易日历时 = 查询日之后第一个交易日所在 ISO 周：周五晚~
+    周日及节前最后交易日导出为下一交易周，其余为当周；日历缺失/不覆盖时退化为
+    「查询日+3天所在 ISO 周」旧口径）的真实交易日（优先用前瞻交易日历开市日，
+    节假日休市不计，如 2027-01-01 元旦不算交易日；日历缺失时退化为周一~周五）
     归属上一已完成月份：目标周内交易日 D 的月卦 = D 所在自然月的上一自然月整月
-    月K所起之卦（D 当天最近已收官的月线）。非跨月周整周一组，等价于旧口径
-    「查询月份的上一个月」；跨月周（如 2026-08-31 所在周）输出两组月卦列
-    （8/31 用 2026-07 月卦、9/1-9/4 用 2026-08 月卦），列头以「,适用日期段」
-    标注各自生效的交易日区间；周末导出时次月月K尚未收官，该组为按最新可得
-    日线计算的临时卦象（meta note 注明）。周卦取查询日期所在周。
+    月K所起之卦（D 当天最近已收官的月线）。非跨月周整周一组（如 2026-12-31 导出
+    目标周 2027-01-04~01-08 取 2026-12 月卦）；跨月周（如 2026-08-31 所在周）
+    输出两组月卦列（8/31 用 2026-07 月卦、9/1-9/4 用 2026-08 月卦），列头以
+    「,适用日期段」标注各自生效的交易日区间；周末导出时次月月K尚未收官，该组为
+    按最新可得日线计算的临时卦象（meta note 注明）。周卦取查询日期所在周。
     Always computes WEEK +
     MONTH (DAY is ignored for this layout). 日柱 is joined from Desktop
     ``股票+卦象/日柱(1).xlsx`` when available. 导出卦象组合已去除卦符字符
@@ -4723,13 +4768,18 @@ def export_bagua_multi_period_xlsx(
             f"{g['applies_label']} 用 {g['cast_label']} 月卦" for g in month_groups
         )
         export_note = (
-            "周报目标周按行内日期归属月卦（周五晚~周日导出看下周，周一~周四看当周）："
+            "周报目标周按行内日期归属月卦（有交易日历时取查询日之后第一个交易日"
+            "所在周，周五晚~周日及节前最后交易日导出看下一交易周，其余看当周）："
             f"{applies_desc}；WEEK 列取查询日期所在周；"
             "若某组起卦月尚未收官（如周末导出时次月还差月末交易日），"
             "该组为按最新可得日线计算的临时卦象"
         )
     else:
-        export_note = "MONTH 列取查询月份的上一个月（如8月查询导出7月月卦）；WEEK 列取查询日期所在周"
+        export_note = (
+            "MONTH 列按周报目标周（有交易日历时取查询日之后第一个交易日所在周）"
+            "的交易日归属上一已完成月份月卦（如8月查询导出7月月卦）；"
+            "WEEK 列取查询日期所在周"
+        )
     for k, v in [
         ("layout", "weekly_analysis stock-all"),
         ("query_date", asof),
