@@ -1216,6 +1216,14 @@ def test_month_attributions_uses_calendar_excludes_holidays():
         ("2024-12", "1/2-1/3"),
     ]
 
+    # 2026-12-31（周四，当周最后交易日，1/1 元旦休市）：下一交易日 2027-01-04
+    # 属 2027-W01 → 目标周 1/4~1/8，月卦进入刚收官的 2026-12（不再停留在 2026-11）
+    attrs3 = bq._month_attributions(20261231, open_dates=open_2026)
+    assert [(a["cast_label"], a["applies_label"]) for a in attrs3] == [
+        ("2026-12", "1/4-1/8"),
+    ]
+    assert [a["cast_asof"] for a in attrs3] == [20261231]
+
     # 日历不覆盖目标周（如缓存已过期只到本周末）：退化旧口径，不崩不静默停摆
     partial = [d for d in open_2026 if d <= 20261225]
     assert [
@@ -1234,6 +1242,7 @@ def test_trading_open_dates_for_week_reads_forward_calendar(tmp_path):
     save_forward_open_dates(tmp_path, open_dates)
     cfg = SimpleNamespace(storage_root=tmp_path)
     assert bq._trading_open_dates_for_week(cfg, 20261225) == open_dates
+    assert bq._trading_open_dates_for_week(cfg, 20261231) == open_dates
 
     # 缓存缺失 → None（调用方退化周一~周五）
     cfg_missing = SimpleNamespace(storage_root=tmp_path / "no_cache")
@@ -1498,6 +1507,90 @@ def test_export_new_year_week_uses_calendar_no_phantom_jan_month_group(
     assert meta_rows["month_asof"] == 20261130
     assert meta_rows["month_asof_list"] == "20261130"
     assert meta_rows["month_applies"] == "2026-11:适用12/28-12/31"
+
+
+def test_export_year_end_uses_next_trading_week_dec_month(monkeypatch, tmp_path):
+    """2026-12-31（周四，当周最后交易日）导出：月卦进入 2026-12 而非 2026-11。
+
+    元旦 1/1（周五）休市，当周已结束；下一交易日 2027-01-04 属 2027-W01，
+    目标周 1/4~1/8 全在 1 月 → 起卦月 = 上一自然月（刚收官的 2026-12 月K）。
+    修复前锚点「查询日+3天」= 2027-01-03（周日）仍落在 2026-W53，月卦停留在
+    已结束的本周 → 输出 2026-11。
+    """
+    if not JSON_PATH.exists():
+        pytest.skip("bagua_384.json missing")
+    from wtpy.apps.astock.service.eod_schedule import save_forward_open_dates
+
+    open_dates = [
+        d for d in _weekday_ymds("2026-11-02", "2027-01-15") if d != 20270101
+    ]
+    save_forward_open_dates(tmp_path, open_dates)
+
+    # 2026-11 整月 + 2026-12 整月（到 12/31 收盘，12 月K 已收官）
+    bars = [
+        DayBar(d, 6.27, 7.33, 5.90, 5.90, 1.0, 1.0)
+        for d in _weekday_ymds("2026-11-02", "2026-11-30")
+    ]
+    bars += [
+        DayBar(d, 10.0, 11.0, 9.0, 9.4, 1.0, 1.0)
+        for d in _weekday_ymds("2026-12-01", "2026-12-31")
+    ]
+    monkeypatch.setattr(
+        bq, "_load_dataset_bars", lambda *_a, **_k: (bars, dict(_DS_META_MOCK))
+    )
+    monkeypatch.setattr(
+        bq,
+        "BaguaPlaneSession",
+        lambda *_a, **_k: (_ for _ in ()).throw(FileNotFoundError("no md")),
+    )
+    monkeypatch.setattr(bq, "load_rizhu_map", lambda _p=None: {"600000": "甲子"})
+    cfg = SimpleNamespace(
+        bagua_json=JSON_PATH,
+        storage_root=tmp_path,
+        tdx_root=tmp_path,
+        market_data_root=tmp_path / "md",
+        forecast_root=tmp_path,
+        forecast_weekly_dir=tmp_path,
+        universe_path=tmp_path / "universe.json",
+        adj_root=tmp_path,
+    )
+
+    ref = bq.query_bagua(
+        cfg,
+        code="600000",
+        date="2026-12-31",
+        period="MONTH",
+        adjust="tushare_qfq",
+    )
+    expected = bq._bagua_combo(ref)
+
+    path = bq.export_bagua_multi_period_xlsx(
+        cfg,
+        date="2026-12-31",
+        periods=["WEEK", "MONTH"],
+        adjust="tushare_qfq",
+        codes=["600000"],
+        all_stocks=False,
+    )
+    assert path.exists()
+    import openpyxl
+
+    wb = openpyxl.load_workbook(path)
+    ws = wb["stock-all"]
+    headers = [c.value for c in ws[1]]
+    assert len(headers) == 17, headers
+    assert headers[8] == "周卦周线-组合(2026-W53)"
+    assert headers[12] == "月卦月线-组合(2026-12)"
+    assert headers[16] == "数据状态"
+    assert not any("2026-11" in str(h) for h in headers if h)
+    assert ws.cell(2, 13).value == expected
+
+    meta_rows = {r[0]: r[1] for r in wb["meta"].iter_rows(min_row=2, values_only=True)}
+    assert meta_rows["query_date"] == 20261231
+    assert meta_rows["month_asof"] == 20261231
+    assert meta_rows["month_asof_list"] == "20261231"
+    assert meta_rows["month_applies"] == "2026-12:适用1/4-1/8"
+    assert "查询日之后第一个交易日所在周" in meta_rows["note"]
 
 
 def test_assemble_stock_result_month2_pseudo_period(tmp_path):
